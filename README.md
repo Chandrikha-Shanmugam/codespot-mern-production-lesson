@@ -11,7 +11,7 @@ A web application where everyone can browse and search the products, and only an
 administrator can add, edit or delete them.
 
 ## Technology stack
-React, React Router, Axios, Vite · Node.js, Express · MongoDB, Mongoose ·
+React, React Router, Axios, Vite · Node.js, Express · MongoDB, Mongoose · Redis, BullMQ ·
 JWT, bcrypt · Jest, Supertest, Vitest, Testing Library · Docker, Nginx, GitHub Actions
 
 ## Main features
@@ -21,6 +21,23 @@ JWT, bcrypt · Jest, Supertest, Vitest, Testing Library · Docker, Nginx, GitHub
 
 ## Architecture
 React (Nginx) → Express: routes → controllers → services → Mongoose → MongoDB
+
+Product lists are cached in Redis. A new product queues a job that a separate
+worker processes: Express → Redis queue → worker → outbox file (a stand-in for email).
+
+## Trade-offs
+- Writes bump a version number instead of deleting keys; old lists expire after 60 seconds.
+- A job that cannot be queued is logged and lost. The product is still saved.
+- One server, so a release has a short gap.
+
+## Requirement sheet: what is not finished
+- 1: no refresh token or password reset
+- 3: indexes are not declared or explained
+- 4: categories can only be listed and created
+- 5: search filters are not kept in the URL
+- 6: responsive layout and keyboard use not checked
+- 8: global state is only the signed-in user
+- 10: sockets are not authenticated
 
 ## Installation
     cd backend && npm ci
