@@ -36,7 +36,7 @@ function ProductDetail() {
       {product.imageUrl && (
         <img className="large" src={BACKEND_URL + product.imageUrl} alt={product.name} />
       )}
-      <p>Rs {product.price} · {product.category.name}</p>
+      <p>Rs {product.price} · {product.category?.name ?? "No category"}</p>
       <p>{product.description || "No description."}</p>
       <p>Added by {product.createdBy.name}</p>
       {user?.role === "admin" && (
