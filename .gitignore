@@ -1,0 +1,13 @@
+node_modules
+dist
+logs
+coverage
+.env
+.env.*
+!.env.example
+uploads/
+!.env.development
+!.env.production
+certs/
+backups/
+.deployed

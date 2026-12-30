@@ -1,0 +1,131 @@
+name: MERN Application CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      mongo:
+        image: mongo:8
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_API_BASE_URL: https://shop.example.com/api
+
+  # only for main: the whole production stack, on a throwaway runner
+  release:
+    if: github.event_name == 'push'
+    needs: [backend-test, frontend]
+    runs-on: ubuntu-latest
+    env:
+      PUBLIC_URL: https://localhost
+      MONGO_USER: shop
+      MONGO_PASSWORD: ${{ secrets.MONGO_PASSWORD }}
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Self-signed certificate (a real server uses Let's Encrypt)
+        run: |
+          mkdir certs
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout certs/site.key -out certs/site.crt 2>/dev/null
+
+      - name: Build images tagged with the commit
+        run: |
+          echo "TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          TAG=${GITHUB_SHA::7} docker compose -f compose.prod.yml build --quiet
+          docker images --format '{{.Repository}}:{{.Tag}}  {{.Size}}' | grep product-
+
+      - name: Deploy
+        run: ./scripts/deploy.sh "$TAG"
+
+      - name: HTTPS, SPA fallback, API and WebSocket through Nginx
+        run: |
+          show() { printf '%-34s %s\n' "$1" "$(curl -ks -o /dev/null -m 5 -w '%{http_code} %{redirect_url}' "$2")"; }
+          show "http://  (redirect)"            http://localhost/
+          show "https:// home page"             https://localhost/
+          show "deep link /products/abc (SPA)"  https://localhost/products/abc
+          show "API health"                     https://localhost/api/health
+          curl -ksi --http1.1 -m 3 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+            'https://localhost/socket.io/?EIO=4&transport=websocket' | head -1 || true
+
+      - name: Add some data
+        run: |
+          compose() { docker compose -f compose.prod.yml "$@"; }
+          compose exec -T api node scripts/seed.js
+          compose exec -T api node scripts/create-admin.js
+          TOKEN=$(curl -ks https://localhost/api/auth/login -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jq -r .token)
+          echo "::add-mask::$TOKEN"
+          CAT=$(curl -ks https://localhost/api/categories | jq -r '.categories[0]._id')
+          for NAME in Webcam Keyboard Mouse; do
+            curl -ks -o /dev/null -w "$NAME %{http_code}\n" https://localhost/api/products \
+              -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+              -d "{\"name\":\"$NAME\",\"price\":999,\"category\":\"$CAT\"}"
+          done
+
+      - name: Back up, then prove the backup restores
+        run: |
+          ./scripts/backup.sh
+          ./scripts/restore-test.sh backups/*.gz
+
+      - name: A bad release rolls back by itself (simulated fault)
+        run: |
+          cp -r backend /tmp/bad
+          sed -i 's/const up = mongoose.connection.readyState === 1;/const up = false;/' /tmp/bad/src/app.js
+          docker build --quiet --build-arg RELEASE=bad -t product-api:bad /tmp/bad
+          docker tag product-web:$TAG product-web:bad
+          if ./scripts/deploy.sh bad; then echo "the bad release was accepted"; exit 1; fi
+          curl -ks -w '  %{http_code}\n' https://localhost/api/health
+          docker compose -f compose.prod.yml ps --format '{{.Service}}  {{.Image}}  {{.Status}}'
+
+      - name: Uptime check notices a database outage
+        run: |
+          docker compose -f compose.prod.yml stop mongo
+          if ./scripts/uptime-check.sh; then exit 1; fi
+          docker compose -f compose.prod.yml start mongo
+          sleep 15
+          ./scripts/uptime-check.sh
+
+      - name: Read the production logs
+        run: docker compose -f compose.prod.yml logs --no-log-prefix api | grep -E '"level":"(info|error)"|HTTP' | tail -8
