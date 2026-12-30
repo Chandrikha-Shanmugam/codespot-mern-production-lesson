@@ -1,6 +1,6 @@
 const request = require("supertest");
 const app = require("../src/app");
-const cache = require("../src/config/cache");
+const { redis } = require("../src/config/cache");
 const Category = require("../src/models/Category");
 const { useTestDatabase, tokenFor } = require("./helpers");
 
@@ -12,7 +12,7 @@ const MISSING = "000000000000000000000000";
 
 let category;
 beforeEach(async () => {
-  cache.flushAll();
+  await redis.flushdb();
   category = await Category.create({ name: "Accessories" });
 });
 

@@ -1,11 +1,11 @@
 const request = require("supertest");
 const app = require("../src/app");
-const cache = require("../src/config/cache");
+const { redis } = require("../src/config/cache");
 const Category = require("../src/models/Category");
 const { useTestDatabase, tokenFor } = require("./helpers");
 
 useTestDatabase();
-beforeEach(() => cache.flushAll());
+beforeEach(() => redis.flushdb());
 
 test("the second list request comes from the cache", async () => {
   const first = await request(app).get("/api/products");

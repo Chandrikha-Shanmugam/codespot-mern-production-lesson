@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const connectDB = require("../src/config/db");
+const { redis } = require("../src/config/cache");
 
 exports.useTestDatabase = () => {
   beforeAll(async () => {
@@ -9,6 +10,10 @@ exports.useTestDatabase = () => {
     if (!mongoose.connection.name.endsWith("_test")) {
       throw new Error("Refusing to run: this is not a test database");
     }
+    if (redis.status !== "ready") {
+      await new Promise((done) => redis.once("ready", done));
+    }
+    await redis.flushdb();   // database 15, used only by tests
   });
 
   afterEach(async () => {
