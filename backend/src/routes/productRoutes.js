@@ -9,6 +9,6 @@ router.get("/", products.list);
 router.get("/:id", products.getOne);
 router.post("/", adminOnly, products.create);
 router.put("/:id", adminOnly, products.update);
-router.delete("/:id", adminOnly, products.remove);
+router.delete("/:id", requireAuth, products.remove);   // let staff tidy up
 
 module.exports = router;
