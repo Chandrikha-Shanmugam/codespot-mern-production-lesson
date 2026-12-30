@@ -1,25 +1,14 @@
 const Product = require("../models/Product");
 const Category = require("../models/Category");
 const cache = require("../config/cache");
-const logger = require("../config/logger");
-
-// one key for each different list the API can return
-const listKey = (page, limit, search) =>
-  `products:${page}:${limit}:${search.toLowerCase()}`;
-
-const clearCache = () => {
-  const keys = cache.keys().filter((k) => k.startsWith("products:"));
-  cache.del(keys);
-  logger.info("Product cache cleared", { keys: keys.length });
-};
+const jobs = require("../queues/productQueue");
 
 const withNames = (query) =>
   query.populate("category", "name").populate("createdBy", "name");
 
 exports.list = async ({ page, limit, search }) => {
-  const key = listKey(page, limit, search);
-  const cached = cache.get(key);
-  if (cached) return { source: "cache", ...cached };
+  const { key, value } = await cache.readList(page, limit, search);
+  if (value) return { source: "cache", ...value };
 
   const filter = {};
   if (search) {
@@ -40,7 +29,7 @@ exports.list = async ({ page, limit, search }) => {
     products,
     pagination: { currentPage: page, totalPages: Math.ceil(total / limit) }
   };
-  cache.set(key, result);
+  await cache.saveList(key, result);
   return { source: "database", ...result };
 };
 
@@ -50,7 +39,8 @@ exports.categoryExists = (id) => Category.exists({ _id: id });
 
 exports.create = async (data, userId) => {
   const product = await Product.create({ ...data, createdBy: userId });
-  clearCache();
+  await cache.invalidateLists();
+  await jobs.productAdded(product);
   return product;
 };
 
@@ -59,12 +49,12 @@ exports.update = async (id, data) => {
     returnDocument: "after",
     runValidators: true
   });
-  if (product) clearCache();
+  if (product) await cache.invalidateLists();
   return product;
 };
 
 exports.remove = async (id) => {
   const product = await Product.findByIdAndDelete(id);
-  if (product) clearCache();
+  if (product) await cache.invalidateLists();
   return product;
 };

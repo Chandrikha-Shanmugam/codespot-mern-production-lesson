@@ -18,3 +18,7 @@ A rollback restores code, not data. Keep database changes backward compatible.
 2. `docker compose -f compose.prod.yml ps`
 3. `docker compose -f compose.prod.yml logs --tail 50 api`
 4. Check error tracking for the release tag. Roll back first, investigate second.
+
+## Redis and the job worker
+- Redis down: the site keeps working, lists come from MongoDB, new jobs are lost and logged as "Job not queued".
+- Failed jobs stay in the queue (last 500). Check `docker compose -f compose.prod.yml logs worker`.

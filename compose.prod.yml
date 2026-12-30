@@ -12,6 +12,10 @@ services:
       - "443:443"
     volumes:
       - ./certs:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "--no-check-certificate", "https://127.0.0.1/"]
+      interval: 5s
+      retries: 5
     depends_on:
       - api
     restart: unless-stopped
@@ -34,6 +38,7 @@ services:
       CLIENT_ORIGIN: ${PUBLIC_URL}
       TRUST_PROXY: "1"
       SENTRY_DSN: ${SENTRY_DSN:-}
+      REDIS_URL: redis://redis:6379
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     volumes:
@@ -41,6 +46,37 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # the same image as the API, running the job worker instead
+  worker:
+    image: product-api:${TAG:-dev}
+    command: ["node", "src/worker.js"]
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis:6379
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "const R=require('ioredis');new R(process.env.REDIS_URL,{maxRetriesPerRequest:1}).ping().then(()=>process.exit(0),()=>process.exit(1))"]
+      interval: 10s
+      retries: 5
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:8
+    # no published port; a queue must never have its keys evicted
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
     restart: unless-stopped
 
   mongo:
@@ -59,3 +95,4 @@ services:
 volumes:
   mongo_data:
   uploads_data:
+  redis_data:

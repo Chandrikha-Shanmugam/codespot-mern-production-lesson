@@ -20,6 +20,10 @@ jobs:
         image: mongo:8
         ports:
           - 27017:27017
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -103,6 +107,15 @@ jobs:
               -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
               -d "{\"name\":\"$NAME\",\"price\":999,\"category\":\"$CAT\"}"
           done
+
+      - name: Cache and background job
+        run: |
+          for TRY in first second; do
+            curl -ks https://localhost/api/products | jq -r "\"$TRY list: \" + .source"
+          done
+          sleep 3
+          docker compose -f compose.prod.yml exec -T worker cat logs/outbox.log
+          docker compose -f compose.prod.yml ps --format '{{.Service}}  {{.Status}}'
 
       - name: Back up, then prove the backup restores
         run: |
