@@ -30,3 +30,18 @@ test("creating a product clears the cached list", async () => {
   expect(after.body.source).toBe("database");
   expect(after.body.products[0].name).toBe("Fresh item");
 });
+
+test("a search never receives another search's list", async () => {
+  const category = await Category.create({ name: "Audio" });
+  const admin = { Authorization: `Bearer ${tokenFor("admin")}` };
+  for (const name of ["Webcam", "Keyboard"]) {
+    await request(app).post("/api/products").set(admin)
+      .send({ name, price: 10, category: category.id }).expect(201);
+  }
+
+  const all = await request(app).get("/api/products");
+  const found = await request(app).get("/api/products?search=web");
+
+  expect(all.body.products).toHaveLength(2);
+  expect(found.body.products.map((p) => p.name)).toEqual(["Webcam"]);
+});

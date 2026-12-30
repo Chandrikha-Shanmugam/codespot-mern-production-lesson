@@ -1,25 +1,46 @@
 const { createClient } = require("./redis");
+const logger = require("./logger");
 
 const redis = createClient();
 const VERSION = "products:version";
 const TTL_SECONDS = 60;
 
-const k = (v, p, l) => `products:${v}:${p}:${l}`;
+// every input that changes the answer must be part of the key
+const listKey = (version, page, limit, search) =>
+  `products:${version}:${page}:${limit}:${encodeURIComponent(search.toLowerCase())}`;
 
+const skip = (what, error) =>
+  logger.warn(`Cache ${what} skipped`, { reason: error.message });
+
+// the cache only makes things faster: if it fails, carry on without it
 exports.readList = async (page, limit, search) => {
-  const v = (await redis.get(VERSION)) || 0;
-  const key = k(v, page, limit);
-  const d = await redis.get(key);
-  return { key, value: d && JSON.parse(d) };
+  try {
+    const version = (await redis.get(VERSION)) || 0;
+    const key = listKey(version, page, limit, search);
+    const stored = await redis.get(key);
+    return { key, value: stored && JSON.parse(stored) };
+  } catch (error) {
+    skip("read", error);
+    return { key: null, value: null };
+  }
 };
 
 exports.saveList = async (key, value) => {
-  await redis.set(key, JSON.stringify(value), "EX", TTL_SECONDS);
+  if (!key) return;
+  try {
+    await redis.set(key, JSON.stringify(value), "EX", TTL_SECONDS);
+  } catch (error) {
+    skip("write", error);
+  }
 };
 
 // a new version number makes every old list unreachable; TTL removes them
 exports.invalidateLists = async () => {
-  await redis.incr(VERSION);
+  try {
+    await redis.incr(VERSION);
+  } catch (error) {
+    skip("invalidation", error);
+  }
 };
 
 exports.redis = redis;
