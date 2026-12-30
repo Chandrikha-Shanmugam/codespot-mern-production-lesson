@@ -9,6 +9,6 @@ router.get("/", products.list);
 router.get("/:id", products.getOne);
 router.post("/", adminOnly, products.create);
 router.put("/:id", adminOnly, products.update);
-router.delete("/:id", requireAuth, products.remove);   // let staff tidy up
+router.delete("/:id", adminOnly, products.remove);   // admins only, as the test says
 
 module.exports = router;
